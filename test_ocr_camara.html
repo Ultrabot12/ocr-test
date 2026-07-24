@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Test OCR — Cámara</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1d2025;
+    --line: #2c3036;
+    --text: #e8e6e1;
+    --muted: #8b8f96;
+    --accent: #ffb703;
+    --ok: #4ade80;
+    --bad: #f87171;
+    --mono: 'SF Mono', 'Roboto Mono', Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, 'Segoe UI', Roboto, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  header {
+    margin-bottom: 16px;
+  }
+  h1 {
+    font-size: 18px;
+    font-weight: 700;
+    margin: 0 0 4px;
+    letter-spacing: -0.01em;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 3px;
+    padding: 2px 6px;
+    margin-bottom: 8px;
+  }
+  .stage {
+    position: relative;
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    aspect-ratio: 3/4;
+    margin-bottom: 12px;
+  }
+  video, canvas#overlayCanvas {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  #snapshot {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: none;
+  }
+  .stage.frozen video { display: none; }
+  .stage.frozen #snapshot { display: block; }
+
+  .controls {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  button {
+    flex: 1;
+    padding: 14px;
+    border-radius: 10px;
+    border: none;
+    font-size: 15px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: transform 0.1s ease, opacity 0.15s ease;
+  }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  #captureBtn {
+    background: var(--accent);
+    color: #14161a;
+  }
+  #retryBtn {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    display: none;
+  }
+
+  .status {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 12px;
+    min-height: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+  .dot.working { background: var(--accent); animation: pulse 1s infinite; }
+  .dot.ok { background: var(--ok); }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .panel-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  #output {
+    font-family: var(--mono);
+    font-size: 13px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.6;
+    color: var(--text);
+    margin: 0;
+    min-height: 40px;
+  }
+  #output:empty::before {
+    content: "Esperando captura...";
+    color: var(--muted);
+  }
+  .found-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .found-row:last-child { border-bottom: none; }
+  .found-row .k { color: var(--muted); }
+  .found-row .v { font-family: var(--mono); font-weight: 600; }
+  .found-row .v.yes { color: var(--ok); }
+  .found-row .v.no { color: var(--bad); }
+
+  select {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-family: inherit;
+    width: 100%;
+    margin-bottom: 12px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="badge">Fase 0 · Test</div>
+  <h1>OCR de etiquetas — Cámara en vivo</h1>
+  <div class="subtitle">tesseract.js corriendo en el navegador. Apuntá al cartel, tocá "Capturar", y mirá qué lee.</div>
+</header>
+
+<select id="modeSelect">
+  <option value="full">Modo: cartel completo (grayscale)</option>
+  <option value="threshold">Modo: alto contraste (threshold)</option>
+</select>
+
+<div class="stage" id="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <img id="snapshot">
+</div>
+
+<div class="controls">
+  <button id="captureBtn">Capturar y leer</button>
+  <button id="retryBtn">Repetir</button>
+</div>
+
+<div class="status">
+  <div class="dot" id="statusDot"></div>
+  <span id="statusText">Iniciando cámara...</span>
+</div>
+
+<div class="panel">
+  <div class="panel-label">Detección rápida</div>
+  <div class="found-row"><span class="k">Precio grande ($ seguido de 3+ dígitos)</span><span class="v" id="foundPrecio">—</span></div>
+  <div class="found-row"><span class="k">EAN (código de barras, 13 dígitos)</span><span class="v" id="foundEan">—</span></div>
+  <div class="found-row"><span class="k">PLU</span><span class="v" id="foundPlu">—</span></div>
+  <div class="found-row"><span class="k">Palabra "OFERTA" / "2X1" / "%"</span><span class="v" id="foundPromo">—</span></div>
+</div>
+
+<div class="panel">
+  <div class="panel-label">Texto crudo detectado</div>
+  <pre id="output"></pre>
+</div>
+
+<canvas id="canvas" style="display:none"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.4/dist/tesseract.min.js"></script>
+<script>
+const video = document.getElementById('video');
+const snapshot = document.getElementById('snapshot');
+const canvas = document.getElementById('canvas');
+const stage = document.getElementById('stage');
+const captureBtn = document.getElementById('captureBtn');
+const retryBtn = document.getElementById('retryBtn');
+const statusDot = document.getElementById('statusDot');
+const statusText = document.getElementById('statusText');
+const output = document.getElementById('output');
+const modeSelect = document.getElementById('modeSelect');
+
+let stream = null;
+
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    setStatus('idle', 'Cámara lista. Apuntá al cartel y capturá.');
+  } catch (err) {
+    setStatus('bad', 'No se pudo acceder a la cámara: ' + err.message);
+  }
+}
+
+function setStatus(state, text) {
+  statusText.textContent = text;
+  statusDot.className = 'dot' + (state === 'working' ? ' working' : state === 'ok' ? ' ok' : '');
+}
+
+function preprocess(ctx, w, h, mode) {
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+    let val = gray;
+    if (mode === 'threshold') {
+      val = gray > 140 ? 255 : 0;
+    }
+    d[i] = d[i+1] = d[i+2] = val;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+captureBtn.addEventListener('click', async () => {
+  if (captureBtn.textContent === 'Capturar y leer') {
+    // Freeze frame
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, w, h);
+
+    const mode = modeSelect.value;
+    preprocess(ctx, w, h, mode);
+
+    const dataUrl = canvas.toDataURL('image/png');
+    snapshot.src = dataUrl;
+    stage.classList.add('frozen');
+    retryBtn.style.display = 'block';
+    captureBtn.textContent = 'Leyendo...';
+    captureBtn.disabled = true;
+    setStatus('working', 'Corriendo OCR (puede tardar unos segundos)...');
+    output.textContent = '';
+
+    try {
+      const result = await Tesseract.recognize(dataUrl, 'spa', {
+        logger: m => {
+          if (m.status === 'recognizing text') {
+            setStatus('working', `Leyendo... ${Math.round(m.progress * 100)}%`);
+          }
+        }
+      });
+      const text = result.data.text.trim();
+      output.textContent = text || '(no se detectó texto)';
+      analyzeText(text);
+      setStatus('ok', 'Listo.');
+    } catch (err) {
+      setStatus('bad', 'Error en OCR: ' + err.message);
+    }
+
+    captureBtn.textContent = 'Capturar y leer';
+    captureBtn.disabled = false;
+  }
+});
+
+retryBtn.addEventListener('click', () => {
+  stage.classList.remove('frozen');
+  retryBtn.style.display = 'none';
+  output.textContent = '';
+  resetFound();
+  setStatus('idle', 'Cámara lista. Apuntá al cartel y capturá.');
+});
+
+function resetFound() {
+  ['foundPrecio','foundEan','foundPlu','foundPromo'].forEach(id => {
+    const el = document.getElementById(id);
+    el.textContent = '—';
+    el.className = 'v';
+  });
+}
+
+function analyzeText(text) {
+  const precioMatch = text.match(/\$\s*[\d.,]{3,}/);
+  const eanMatch = text.match(/\b\d{13}\b/);
+  const pluMatch = text.match(/PLU[:\s]*\d+/i);
+  const promoMatch = text.match(/OFERTA|2\s*X\s*1|3\s*X\s*2|\d{1,3}\s*%/i);
+
+  setFound('foundPrecio', precioMatch ? precioMatch[0] : null);
+  setFound('foundEan', eanMatch ? eanMatch[0] : null);
+  setFound('foundPlu', pluMatch ? pluMatch[0] : null);
+  setFound('foundPromo', promoMatch ? promoMatch[0] : null);
+}
+
+function setFound(id, value) {
+  const el = document.getElementById(id);
+  if (value) {
+    el.textContent = value;
+    el.className = 'v yes';
+  } else {
+    el.textContent = 'no detectado';
+    el.className = 'v no';
+  }
+}
+
+startCamera();
+</script>
+
+</body>
+</html>
